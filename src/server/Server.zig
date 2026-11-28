@@ -1299,7 +1299,6 @@ const KQueue = struct {
 };
 
 const WSAPollEngine = struct {
-    const ws2 = std.os.windows.ws2_32;
     const MAX_FDS = 1024;
     const WS_TAG: usize = 1;
     const LISTENER: usize = 0;
@@ -1312,7 +1311,7 @@ const WSAPollEngine = struct {
     const POLLHUP: i16 = 0x0002;
     const POLLNVAL: i16 = 0x0004;
 
-    fds: [MAX_FDS]ws2.pollfd,
+    fds: [MAX_FDS]sys_net.pollfd,
     tags: [MAX_FDS]usize,
     len: usize,
     close_pair: [2]posix.socket_t,
@@ -1419,7 +1418,7 @@ const WSAPollEngine = struct {
 
     fn wait(self: *WSAPollEngine, timeout_ms: ?u64) Iterator {
         const timeout: i32 = if (timeout_ms) |ms| @intCast(@min(ms, std.math.maxInt(i32))) else -1;
-        const rc = ws2.WSAPoll(&self.fds[0], @intCast(self.len), timeout);
+        const rc = sys_net.wsaPoll(&self.fds[0], @intCast(self.len), timeout);
         if (rc < 0) {
             return .{ .engine = self, .index = self.len };
         }

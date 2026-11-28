@@ -100,6 +100,9 @@ pub const io: std.Io = io_threaded.io();
 /// need the real process environment (env-var lookups, spawned children) use
 /// this instead.
 pub fn environ() std.process.Environ {
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        return .{ .block = .{} };
+    }
     return .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
 }
 

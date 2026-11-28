@@ -457,8 +457,12 @@ pub fn Builder(comptime commands: anytype) type {
 
         /// Parses executable name, command and options via single call.
         pub fn parse(allocator: Allocator, proc_args: std.process.Args) !struct { []const u8, Union } {
-            var args = std.process.Args.Iterator.init(proc_args);
-            defer args.deinit();
+            const is_windows = @import("builtin").target.os.tag == .windows;
+            var args = if (comptime is_windows)
+                try std.process.Args.Iterator.initAllocator(proc_args, allocator)
+            else
+                std.process.Args.Iterator.init(proc_args);
+            defer if (comptime !is_windows) args.deinit();
 
             const exec_name = std.fs.path.basename(args.next().?);
 

@@ -36,6 +36,9 @@ pub fn interactiveTty() bool {
 pub fn promptNumberedChoice(header: []const u8, items: []const [:0]const u8, default: ?usize) !usize {
     if (items.len == 0) return error.NoChoice;
     const valid_default: ?usize = if (default) |d| if (d < items.len) d else null else null;
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        return promptNumberedChoiceLine(header, items, valid_default);
+    }
     if (interactiveTty()) {
         return promptInteractiveChoice(header, items, valid_default) catch |err| switch (err) {
             error.NotInteractive => try promptNumberedChoiceLine(header, items, valid_default),

@@ -27,15 +27,57 @@ const c = std.c;
 const posix = std.posix;
 const native_os = builtin.target.os.tag;
 const is_windows = native_os == .windows;
-const ws2 = if (is_windows) std.os.windows.ws2_32 else void;
 
 pub const socket_t = posix.socket_t;
 pub const IpAddress = std.Io.net.IpAddress;
-pub const INVALID_SOCKET: socket_t = if (is_windows) ws2.INVALID_SOCKET else -1;
+pub const INVALID_SOCKET: socket_t = if (is_windows) @ptrFromInt(std.math.maxInt(usize)) else -1;
+
+pub const pollfd = extern struct {
+    fd: socket_t,
+    events: i16,
+    revents: i16,
+};
+
+const WinWsaData = extern struct {
+    wVersion: u16,
+    wHighVersion: u16,
+    iMaxSockets: u16,
+    iMaxUdpDg: u16,
+    lpVendorInfo: ?[*]u8,
+    szDescription: [257]u8,
+    szSystemStatus: [129]u8,
+};
+
+const win_ws2 = struct {
+    const FIONBIO: i32 = @bitCast(@as(u32, 0x8004667e));
+    const SD_RECEIVE: i32 = 0;
+    const SD_SEND: i32 = 1;
+    const SD_BOTH: i32 = 2;
+
+    extern "ws2_32" fn WSAStartup(wVersionRequested: u16, lpWSAData: *WinWsaData) callconv(.winapi) i32;
+    extern "ws2_32" fn WSAGetLastError() callconv(.winapi) i32;
+    extern "ws2_32" fn socket(af: i32, sock_type: i32, protocol: i32) callconv(.winapi) socket_t;
+    extern "ws2_32" fn setsockopt(s: socket_t, level: i32, optname: i32, optval: [*]const u8, optlen: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn bind(s: socket_t, name: *const anyopaque, namelen: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn listen(s: socket_t, backlog: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn accept(s: socket_t, addr: ?*anyopaque, addrlen: ?*i32) callconv(.winapi) socket_t;
+    extern "ws2_32" fn shutdown(s: socket_t, how: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn getsockname(s: socket_t, name: *anyopaque, namelen: *i32) callconv(.winapi) i32;
+    extern "ws2_32" fn connect(s: socket_t, name: *const anyopaque, namelen: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn recv(s: socket_t, buf: [*]u8, len: i32, flags: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn send(s: socket_t, buf: [*]const u8, len: i32, flags: i32) callconv(.winapi) i32;
+    extern "ws2_32" fn closesocket(s: socket_t) callconv(.winapi) i32;
+    extern "ws2_32" fn ioctlsocket(s: socket_t, cmd: i32, argp: *u32) callconv(.winapi) i32;
+    extern "ws2_32" fn WSAPoll(fdArray: [*]pollfd, fds: u32, timeout: i32) callconv(.winapi) i32;
+};
+
+pub fn wsaPoll(fds: [*]pollfd, nfds: u32, timeout_ms: i32) i32 {
+    return win_ws2.WSAPoll(fds, nfds, timeout_ms);
+}
 
 pub const SOCK = if (is_windows) struct {
-    pub const STREAM: u32 = ws2.SOCK.STREAM;
-    pub const DGRAM: u32 = ws2.SOCK.DGRAM;
+    pub const STREAM: u32 = 1;
+    pub const DGRAM: u32 = 2;
     pub const NONBLOCK: u32 = 0x10000;
     pub const CLOEXEC: u32 = 0x20000;
 } else posix.SOCK;
@@ -45,8 +87,8 @@ var wsa_initialized = std.atomic.Value(bool).init(false);
 pub fn ensureInit() void {
     if (comptime !is_windows) return;
     if (wsa_initialized.load(.acquire)) return;
-    var wsa_data: ws2.WSADATA = undefined;
-    _ = ws2.WSAStartup(0x0202, &wsa_data);
+    var wsa_data: WinWsaData = undefined;
+    _ = win_ws2.WSAStartup(0x0202, &wsa_data);
     wsa_initialized.store(true, .release);
 }
 
@@ -116,8 +158,8 @@ pub fn addressFromSockaddr(addr: *align(4) const posix.sockaddr) IpAddress {
 pub fn setNonBlocking(sock: socket_t, non_blocking: bool) !void {
     if (comptime is_windows) {
         var mode: u32 = if (non_blocking) 1 else 0;
-        if (ws2.ioctlsocket(sock, ws2.FIONBIO, &mode) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.ioctlsocket(sock, win_ws2.FIONBIO, &mode) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -132,11 +174,11 @@ pub fn socket(domain: u32, socket_type: u32, protocol: u32) !socket_t {
         ensureInit();
         const nonblock = (socket_type & SOCK.NONBLOCK) != 0;
         const raw_type = socket_type & ~(SOCK.NONBLOCK | SOCK.CLOEXEC);
-        const s = ws2.socket(@intCast(domain), @intCast(raw_type), @intCast(protocol));
-        if (s == ws2.INVALID_SOCKET) {
-            return wsaError(ws2.WSAGetLastError());
+        const s = win_ws2.socket(@intCast(domain), @intCast(raw_type), @intCast(protocol));
+        if (s == INVALID_SOCKET) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
-        errdefer _ = ws2.closesocket(s);
+        errdefer _ = win_ws2.closesocket(s);
         if (nonblock) {
             try setNonBlocking(s, true);
         }
@@ -165,8 +207,8 @@ pub fn socket(domain: u32, socket_type: u32, protocol: u32) !socket_t {
 
 pub fn setsockopt(sock: socket_t, level: i32, optname: u32, optval: []const u8) !void {
     if (comptime is_windows) {
-        if (ws2.setsockopt(sock, level, @intCast(optname), optval.ptr, @intCast(optval.len)) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.setsockopt(sock, level, @intCast(optname), optval.ptr, @intCast(optval.len)) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -175,8 +217,8 @@ pub fn setsockopt(sock: socket_t, level: i32, optname: u32, optval: []const u8) 
 
 pub fn bind(sock: socket_t, addr: *const posix.sockaddr, len: posix.socklen_t) !void {
     if (comptime is_windows) {
-        if (ws2.bind(sock, @ptrCast(addr), @intCast(len)) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.bind(sock, @ptrCast(addr), @intCast(len)) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -188,8 +230,8 @@ pub fn bind(sock: socket_t, addr: *const posix.sockaddr, len: posix.socklen_t) !
 
 pub fn listen(sock: socket_t, backlog: u31) !void {
     if (comptime is_windows) {
-        if (ws2.listen(sock, @intCast(backlog)) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.listen(sock, @intCast(backlog)) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -201,11 +243,11 @@ pub fn listen(sock: socket_t, backlog: u31) !void {
 
 pub fn accept(sock: socket_t, addr: ?*posix.sockaddr, addr_size: ?*posix.socklen_t, flags: u32) !socket_t {
     if (comptime is_windows) {
-        const s = ws2.accept(sock, @ptrCast(addr), @ptrCast(addr_size));
-        if (s == ws2.INVALID_SOCKET) {
-            return wsaError(ws2.WSAGetLastError());
+        const s = win_ws2.accept(sock, @ptrCast(addr), @ptrCast(addr_size));
+        if (s == INVALID_SOCKET) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
-        errdefer _ = ws2.closesocket(s);
+        errdefer _ = win_ws2.closesocket(s);
         if ((flags & SOCK.NONBLOCK) != 0) {
             try setNonBlocking(s, true);
         }
@@ -247,12 +289,12 @@ const ShutdownHow = enum { recv, send, both };
 pub fn shutdown(sock: socket_t, how: ShutdownHow) !void {
     if (comptime is_windows) {
         const w_how: i32 = switch (how) {
-            .recv => ws2.SD_RECEIVE,
-            .send => ws2.SD_SEND,
-            .both => ws2.SD_BOTH,
+            .recv => win_ws2.SD_RECEIVE,
+            .send => win_ws2.SD_SEND,
+            .both => win_ws2.SD_BOTH,
         };
-        if (ws2.shutdown(sock, w_how) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.shutdown(sock, w_how) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -269,8 +311,8 @@ pub fn shutdown(sock: socket_t, how: ShutdownHow) !void {
 
 fn getsockname(sock: socket_t, addr: *posix.sockaddr, len: *posix.socklen_t) !void {
     if (comptime is_windows) {
-        if (ws2.getsockname(sock, @ptrCast(addr), @ptrCast(len)) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.getsockname(sock, @ptrCast(addr), @ptrCast(len)) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return;
     }
@@ -292,8 +334,8 @@ pub fn connect(addr: *const IpAddress) !socket_t {
     errdefer close(sock);
     const sa = sockaddrFromAddress(addr);
     if (comptime is_windows) {
-        if (ws2.connect(sock, @ptrCast(sa.ptr()), @intCast(sa.len)) != 0) {
-            return wsaError(ws2.WSAGetLastError());
+        if (win_ws2.connect(sock, @ptrCast(sa.ptr()), @intCast(sa.len)) != 0) {
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return sock;
     }
@@ -307,16 +349,9 @@ pub fn connect(addr: *const IpAddress) !socket_t {
 pub fn read(sock: socket_t, buf: []u8) !usize {
     if (comptime is_windows) {
         const max_len: i32 = @intCast(@min(buf.len, std.math.maxInt(i32)));
-        const rc = ws2.recv(sock, buf.ptr, max_len, 0);
+        const rc = win_ws2.recv(sock, buf.ptr, max_len, 0);
         if (rc < 0) {
-            return switch (ws2.WSAGetLastError()) {
-                .WSAEWOULDBLOCK => error.WouldBlock,
-                .WSAEINTR => error.Interrupted,
-                .WSAECONNRESET => error.ConnectionResetByPeer,
-                .WSAECONNABORTED => error.ConnectionAborted,
-                .WSAENOTCONN => error.SocketNotConnected,
-                else => |e| wsaError(e),
-            };
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return @intCast(rc);
     }
@@ -333,16 +368,9 @@ pub fn writeAll(sock: socket_t, bytes: []const u8) !void {
 pub fn write(sock: socket_t, bytes: []const u8) !usize {
     if (comptime is_windows) {
         const max_len: i32 = @intCast(@min(bytes.len, std.math.maxInt(i32)));
-        const rc = ws2.send(sock, bytes.ptr, max_len, 0);
+        const rc = win_ws2.send(sock, bytes.ptr, max_len, 0);
         if (rc < 0) {
-            return switch (ws2.WSAGetLastError()) {
-                .WSAEWOULDBLOCK => error.WouldBlock,
-                .WSAEINTR => error.Interrupted,
-                .WSAECONNRESET => error.ConnectionResetByPeer,
-                .WSAECONNABORTED => error.ConnectionAborted,
-                .WSAENOTCONN => error.SocketNotConnected,
-                else => |e| wsaError(e),
-            };
+            return wsaError(win_ws2.WSAGetLastError());
         }
         return @intCast(rc);
     }
@@ -372,7 +400,7 @@ pub fn fcntl(fd: posix.fd_t, cmd: i32, arg: usize) !usize {
 
 pub fn close(sock: socket_t) void {
     if (comptime is_windows) {
-        _ = ws2.closesocket(sock);
+        _ = win_ws2.closesocket(sock);
         return;
     }
     switch (c.errno(c.close(sock))) {
@@ -488,20 +516,20 @@ pub fn kevent(kq: i32, changes: []const c.Kevent, events: []c.Kevent, timeout: ?
     }
 }
 
-fn wsaError(e: ws2.WinsockError) anyerror {
+fn wsaError(e: i32) anyerror {
     return switch (e) {
-        .WSAEWOULDBLOCK => error.WouldBlock,
-        .WSAEACCES => error.AccessDenied,
-        .WSAEADDRINUSE => error.AddressInUse,
-        .WSAEADDRNOTAVAIL => error.AddressNotAvailable,
-        .WSAEINVAL => error.InvalidArgument,
-        .WSAEMFILE => error.ProcessFdQuotaExceeded,
-        .WSAENOBUFS => error.SystemResources,
-        .WSAENOTSOCK => error.NotASocket,
-        .WSAENOTCONN => error.SocketNotConnected,
-        .WSAECONNABORTED => error.ConnectionAborted,
-        .WSAECONNRESET => error.ConnectionResetByPeer,
-        .WSAEINTR => error.Interrupted,
+        10035 => error.WouldBlock, // WSAEWOULDBLOCK
+        10013 => error.AccessDenied, // WSAEACCES
+        10048 => error.AddressInUse, // WSAEADDRINUSE
+        10049 => error.AddressNotAvailable, // WSAEADDRNOTAVAIL
+        10022 => error.InvalidArgument, // WSAEINVAL
+        10024 => error.ProcessFdQuotaExceeded, // WSAEMFILE
+        10055 => error.SystemResources, // WSAENOBUFS
+        10038 => error.NotASocket, // WSAENOTSOCK
+        10057 => error.SocketNotConnected, // WSAENOTCONN
+        10053 => error.ConnectionAborted, // WSAECONNABORTED
+        10054 => error.ConnectionResetByPeer, // WSAECONNRESET
+        10004 => error.Interrupted, // WSAEINTR
         else => error.Unexpected,
     };
 }
