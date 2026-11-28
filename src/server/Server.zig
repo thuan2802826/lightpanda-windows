@@ -236,13 +236,13 @@ pub fn init(app: *App, address: Address) !*Server {
 }
 
 fn listenIp(address: sys_net.IpAddress, backlog: u31) !posix.socket_t {
-    const flags = posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK;
+    const flags = sys_net.SOCK.STREAM | sys_net.SOCK.CLOEXEC | sys_net.SOCK.NONBLOCK;
     const l = try sys_net.socket(sys_net.family(&address), flags, posix.IPPROTO.TCP);
     errdefer sys_net.close(l);
 
-    try posix.setsockopt(l, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1)));
+    try sys_net.setsockopt(l, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1)));
     if (@hasDecl(posix.TCP, "NODELAY")) {
-        try posix.setsockopt(l, posix.IPPROTO.TCP, posix.TCP.NODELAY, &std.mem.toBytes(@as(c_int, 1)));
+        try sys_net.setsockopt(l, posix.IPPROTO.TCP, posix.TCP.NODELAY, &std.mem.toBytes(@as(c_int, 1)));
     }
 
     const sa = sys_net.sockaddrFromAddress(&address);
@@ -254,12 +254,15 @@ fn listenIp(address: sys_net.IpAddress, backlog: u31) !posix.socket_t {
 // An existing file at `path` fails the bind with AddressInUse: it may be
 // another server's socket, so it is never removed.
 fn listenUnix(path: [:0]const u8, backlog: u31) !posix.socket_t {
+    if (comptime builtin.target.os.tag == .windows) {
+        return error.UnixSocketUnsupported;
+    }
     var sa = std.mem.zeroes(posix.sockaddr.un);
     lp.assert(path.len < sa.path.len, "unix socket path too long", .{ .len = path.len });
     sa.family = posix.AF.UNIX;
     @memcpy(sa.path[0..path.len], path);
 
-    const flags = posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK;
+    const flags = sys_net.SOCK.STREAM | sys_net.SOCK.CLOEXEC | sys_net.SOCK.NONBLOCK;
     const l = try sys_net.socket(posix.AF.UNIX, flags, 0);
     errdefer sys_net.close(l);
 
@@ -381,7 +384,7 @@ fn accept(self: *Server, now: u64) !void {
     while (true) {
         var address: posix.sockaddr.storage = undefined;
         var address_len: posix.socklen_t = @sizeOf(posix.sockaddr.storage);
-        const socket = sys_net.accept(self.listener, @ptrCast(&address), &address_len, posix.SOCK.NONBLOCK) catch |err| {
+        const socket = sys_net.accept(self.listener, @ptrCast(&address), &address_len, sys_net.SOCK.NONBLOCK) catch |err| {
             switch (err) {
                 error.WouldBlock => break,
                 error.ConnectionAborted => {
@@ -432,13 +435,15 @@ fn accept(self: *Server, now: u64) !void {
 fn configureSocket(socket: posix.socket_t) void {
     setSocketOption(socket, posix.SOL.SOCKET, posix.SO.KEEPALIVE, @as(c_int, 1), "SO_KEEPALIVE");
 
-    const idle_opt = switch (builtin.target.os.tag) {
-        .macos, .ios => posix.TCP.KEEPALIVE,
-        else => posix.TCP.KEEPIDLE,
-    };
-    setSocketOption(socket, posix.IPPROTO.TCP, idle_opt, Config.CDP_KEEPALIVE_IDLE_S, "TCP_KEEPIDLE");
-    setSocketOption(socket, posix.IPPROTO.TCP, posix.TCP.KEEPINTVL, Config.CDP_KEEPALIVE_INTVL_S, "TCP_KEEPINTVL");
-    setSocketOption(socket, posix.IPPROTO.TCP, posix.TCP.KEEPCNT, Config.CDP_KEEPALIVE_CNT, "TCP_KEEPCNT");
+    if (comptime builtin.target.os.tag != .windows) {
+        const idle_opt = switch (builtin.target.os.tag) {
+            .macos, .ios => posix.TCP.KEEPALIVE,
+            else => posix.TCP.KEEPIDLE,
+        };
+        setSocketOption(socket, posix.IPPROTO.TCP, idle_opt, Config.CDP_KEEPALIVE_IDLE_S, "TCP_KEEPIDLE");
+        setSocketOption(socket, posix.IPPROTO.TCP, posix.TCP.KEEPINTVL, Config.CDP_KEEPALIVE_INTVL_S, "TCP_KEEPINTVL");
+        setSocketOption(socket, posix.IPPROTO.TCP, posix.TCP.KEEPCNT, Config.CDP_KEEPALIVE_CNT, "TCP_KEEPCNT");
+    }
 
     if (comptime builtin.target.os.tag == .linux) {
         setSocketOption(socket, posix.IPPROTO.TCP, std.os.linux.TCP.USER_TIMEOUT, Config.CDP_TCP_USER_TIMEOUT_MS, "TCP_USER_TIMEOUT");
@@ -446,7 +451,7 @@ fn configureSocket(socket: posix.socket_t) void {
 }
 
 fn setSocketOption(socket: posix.socket_t, level: i32, option: u32, value: anytype, comptime name: []const u8) void {
-    posix.setsockopt(socket, level, option, &std.mem.toBytes(value)) catch |err| {
+    sys_net.setsockopt(socket, level, option, &std.mem.toBytes(value)) catch |err| {
         log.warn(.serve, "setsockopt", .{ .err = err, .option = name });
     };
 }
@@ -895,7 +900,9 @@ fn nextDeadline(self: *const Server) ?u64 {
 
 fn fdBudget(config: *const Config) usize {
     const reserve: usize = @as(usize, config.httpMaxConcurrent()) + config.wsMaxConcurrent() + FD_HEADROOM;
-    const soft: u64 = blk: {
+    const soft: u64 = if (comptime builtin.target.os.tag == .windows)
+        2048
+    else blk: {
         const limit = posix.getrlimit(.NOFILE) catch |err| {
             log.warn(.serve, "getrlimit", .{ .err = err });
             break :blk 1024;
@@ -912,6 +919,7 @@ fn fdBudget(config: *const Config) usize {
 const IOEngine = switch (builtin.target.os.tag) {
     .linux => EPoll,
     .macos, .ios, .tvos, .watchos, .freebsd, .netbsd, .dragonfly, .openbsd => KQueue,
+    .windows => WSAPollEngine,
     else => unreachable,
 };
 
@@ -1286,6 +1294,179 @@ const KQueue = struct {
                     };
                 },
             }
+        }
+    };
+};
+
+const WSAPollEngine = struct {
+    const ws2 = std.os.windows.ws2_32;
+    const MAX_FDS = 1024;
+    const WS_TAG: usize = 1;
+    const LISTENER: usize = 0;
+    const SHUTDOWN: usize = 1;
+    const SIGNAL: usize = 2;
+
+    const POLLIN: i16 = 0x0100; // POLLRDNORM
+    const POLLOUT: i16 = 0x0010; // POLLWRNORM
+    const POLLERR: i16 = 0x0001;
+    const POLLHUP: i16 = 0x0002;
+    const POLLNVAL: i16 = 0x0004;
+
+    fds: [MAX_FDS]ws2.pollfd,
+    tags: [MAX_FDS]usize,
+    len: usize,
+    close_pair: [2]posix.socket_t,
+    signal_pair: [2]posix.socket_t,
+
+    fn init() !WSAPollEngine {
+        const close_pair = try sys_net.socketpairLoopback();
+        errdefer {
+            sys_net.close(close_pair[0]);
+            sys_net.close(close_pair[1]);
+        }
+        const signal_pair = try sys_net.socketpairLoopback();
+        errdefer {
+            sys_net.close(signal_pair[0]);
+            sys_net.close(signal_pair[1]);
+        }
+
+        var self = WSAPollEngine{
+            .fds = undefined,
+            .tags = undefined,
+            .len = 0,
+            .close_pair = close_pair,
+            .signal_pair = signal_pair,
+        };
+        try self.addSocket(close_pair[0], POLLIN, SHUTDOWN);
+        try self.addSocket(signal_pair[0], POLLIN, SIGNAL);
+        return self;
+    }
+
+    fn deinit(self: *const WSAPollEngine) void {
+        sys_net.close(self.close_pair[0]);
+        sys_net.close(self.close_pair[1]);
+        sys_net.close(self.signal_pair[0]);
+        sys_net.close(self.signal_pair[1]);
+    }
+
+    fn stop(self: *const WSAPollEngine) void {
+        const b = [_]u8{1};
+        _ = sys_net.write(self.close_pair[1], &b) catch |err| {
+            log.fatal(.serve, "network close", .{ .err = err, .type = "wsapoll" });
+        };
+    }
+
+    fn signal(self: *const WSAPollEngine) void {
+        const b = [_]u8{1};
+        _ = sys_net.write(self.signal_pair[1], &b) catch |err| {
+            log.err(.serve, "network signal", .{ .err = err, .type = "wsapoll" });
+        };
+    }
+
+    fn addSocket(self: *WSAPollEngine, sock: posix.socket_t, events: i16, tag: usize) !void {
+        if (self.len >= MAX_FDS) return error.SystemResources;
+        self.fds[self.len] = .{ .fd = sock, .events = events, .revents = 0 };
+        self.tags[self.len] = tag;
+        self.len += 1;
+    }
+
+    fn updateSocket(self: *WSAPollEngine, sock: posix.socket_t, events: i16) !void {
+        for (self.fds[0..self.len]) |*pfd| {
+            if (pfd.fd == sock) {
+                pfd.events = events;
+                return;
+            }
+        }
+        return error.FileDescriptorNotRegistered;
+    }
+
+    fn monitorListener(self: *WSAPollEngine, fd: posix.socket_t) !void {
+        try self.addSocket(fd, POLLIN, LISTENER);
+    }
+
+    fn pauseListener(self: *WSAPollEngine, fd: posix.socket_t) !void {
+        self.remove(fd);
+    }
+
+    pub fn monitorHTTP(self: *WSAPollEngine, conn: *Connection) !void {
+        try self.addSocket(conn.socket, POLLIN, @intFromPtr(conn));
+    }
+
+    fn monitorWebSocket(self: *WSAPollEngine, worker: *Worker) !void {
+        try self.addSocket(worker.link.?.socket, POLLIN, @intFromPtr(worker) | WS_TAG);
+    }
+
+    pub fn waitWritable(self: *WSAPollEngine, conn: *Connection) !void {
+        try self.updateSocket(conn.socket, POLLOUT);
+    }
+
+    pub fn waitReadable(self: *WSAPollEngine, conn: *Connection) !void {
+        try self.updateSocket(conn.socket, POLLIN);
+    }
+
+    pub fn remove(self: *WSAPollEngine, sock: posix.socket_t) void {
+        for (0..self.len) |i| {
+            if (self.fds[i].fd == sock) {
+                self.len -= 1;
+                if (i != self.len) {
+                    self.fds[i] = self.fds[self.len];
+                    self.tags[i] = self.tags[self.len];
+                }
+                return;
+            }
+        }
+    }
+
+    fn wait(self: *WSAPollEngine, timeout_ms: ?u64) Iterator {
+        const timeout: i32 = if (timeout_ms) |ms| @intCast(@min(ms, std.math.maxInt(i32))) else -1;
+        const rc = ws2.WSAPoll(&self.fds[0], @intCast(self.len), timeout);
+        if (rc < 0) {
+            return .{ .engine = self, .index = self.len };
+        }
+        return .{ .engine = self, .index = 0 };
+    }
+
+    const Iterator = struct {
+        engine: *WSAPollEngine,
+        index: usize,
+
+        fn next(self: *Iterator) ?IOEvent {
+            while (self.index < self.engine.len) {
+                const i = self.index;
+                self.index += 1;
+                const revents = self.engine.fds[i].revents;
+                if (revents == 0) continue;
+                self.engine.fds[i].revents = 0;
+
+                const tag = self.engine.tags[i];
+                switch (tag) {
+                    LISTENER => return .{ .accept = {} },
+                    SHUTDOWN => {
+                        var drain: [64]u8 = undefined;
+                        _ = sys_net.read(self.engine.close_pair[0], &drain) catch {};
+                        return .{ .shutdown = {} };
+                    },
+                    SIGNAL => {
+                        var drain: [64]u8 = undefined;
+                        _ = sys_net.read(self.engine.signal_pair[0], &drain) catch {};
+                        return .{ .signal = {} };
+                    },
+                    else => |nptr| {
+                        return .{
+                            .read_write = .{
+                                .target = if (nptr & WS_TAG == 0)
+                                    .{ .http = @ptrFromInt(nptr) }
+                                else
+                                    .{ .worker = @ptrFromInt(nptr & ~WS_TAG) },
+                                .readable = (revents & POLLIN) != 0,
+                                .writable = (revents & POLLOUT) != 0,
+                                .hangup = (revents & (POLLHUP | POLLERR | POLLNVAL)) != 0,
+                            },
+                        };
+                    },
+                }
+            }
+            return null;
         }
     };
 };

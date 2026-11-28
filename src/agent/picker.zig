@@ -135,25 +135,29 @@ const RawTerminal = struct {
 };
 
 fn promptInteractiveChoice(header: []const u8, items: []const [:0]const u8, default: ?usize) !usize {
-    var raw: RawTerminal = try .enable();
-    defer raw.restore();
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        return error.NotInteractive;
+    } else {
+        var raw: RawTerminal = try .enable();
+        defer raw.restore();
 
-    var state: ChoiceState = .init(default);
-    const line_count = items.len + 2;
-    var first_render = true;
-    while (true) {
-        renderChoice(header, items, default, state.selected, first_render);
-        first_render = false;
+        var state: ChoiceState = .init(default);
+        const line_count = items.len + 2;
+        var first_render = true;
+        while (true) {
+            renderChoice(header, items, default, state.selected, first_render);
+            first_render = false;
 
-        const input = readChoiceInput() catch return error.UserCancelled;
-        if (input == .cancel) {
-            clearChoiceRender(line_count);
-            return error.UserCancelled;
-        }
-        if (state.apply(input, items.len)) |idx| {
-            clearChoiceRender(line_count);
-            std.debug.print("{s} {s}\r\n", .{ header, items[idx] });
-            return idx;
+            const input = readChoiceInput() catch return error.UserCancelled;
+            if (input == .cancel) {
+                clearChoiceRender(line_count);
+                return error.UserCancelled;
+            }
+            if (state.apply(input, items.len)) |idx| {
+                clearChoiceRender(line_count);
+                std.debug.print("{s} {s}\r\n", .{ header, items[idx] });
+                return idx;
+            }
         }
     }
 }

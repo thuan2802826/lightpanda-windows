@@ -88,6 +88,9 @@ pub noinline fn crash(
 }
 
 fn report(reason: []const u8, begin_addr: usize, args: anytype) !void {
+    if (comptime builtin.target.os.tag == .windows) {
+        return;
+    }
     if (comptime lp.IS_DEBUG) {
         return;
     }
@@ -211,7 +214,8 @@ var signal_handlers_attached = false;
 // V8's WebAssembly trap handler is not enabled; enabling it would require
 // giving it first chance at SIGSEGV/SIGBUS here.
 pub fn attachSignalHandlers() void {
-    if (builtin.target.os.tag != .linux or signal_handlers_attached) return;
+    if (comptime builtin.target.os.tag != .linux) return;
+    if (signal_handlers_attached) return;
     signal_handlers_attached = true;
     signal_output_fd = openSignalOutput();
     var mask = std.posix.sigemptyset();

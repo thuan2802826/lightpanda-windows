@@ -295,7 +295,7 @@ pub const Connection = struct {
                 try self.ensureCapacity(@min(self.buf.len * 2, self.max));
             }
 
-            const n = try posix.read(socket, self.buf[len..]);
+            const n = try sys_net.read(socket, self.buf[len..]);
             if (n == 0) {
                 return error.ConnectionClosed;
             }

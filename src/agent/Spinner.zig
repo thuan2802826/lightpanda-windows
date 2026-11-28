@@ -24,6 +24,11 @@ const truncateUtf8 = @import("../string.zig").truncateUtf8;
 
 const Spinner = @This();
 
+fn writeErr(bytes: []const u8) void {
+    var w = std.Io.File.stderr().writerStreaming(lp.io, &.{});
+    w.interface.writeAll(bytes) catch {};
+}
+
 const braille = [_][]const u8{ "⡇", "⣆", "⣤", "⣰", "⢸", "⠹", "⠛", "⠏" };
 const interval_ns: u64 = 100 * std.time.ns_per_ms;
 /// Minimum dwell on a tool label so the user can read it. Slow tools exceed
@@ -145,7 +150,7 @@ pub fn stop(self: *Spinner) void {
         "\r" ++ clear_eol ++ ansi.dim ++ "[agent: worked for {d:.1}s · {d} tool call{s}]" ++ ansi.reset ++ "\n",
         .{ elapsed_s, self.tool_calls, if (self.tool_calls == 1) "" else "s" },
     ) catch return;
-    _ = std.c.write(std.posix.STDERR_FILENO, (summary).ptr, (summary).len);
+    writeErr(summary);
 
     self.state = .idle;
     self.paused = false;
@@ -159,7 +164,7 @@ pub fn cancel(self: *Spinner) void {
     self.mu.lockUncancelable(lp.io);
     defer self.mu.unlock(lp.io);
     if (self.state == .idle) return;
-    _ = std.c.write(std.posix.STDERR_FILENO, ("\r" ++ clear_eol).ptr, ("\r" ++ clear_eol).len);
+    writeErr("\r" ++ clear_eol);
     self.state = .idle;
     self.paused = false;
     self.last_render_len = 0;
@@ -175,7 +180,7 @@ pub fn pause(self: *Spinner) void {
     defer self.mu.unlock(lp.io);
     if (self.state == .idle or self.paused) return;
     self.paused = true;
-    _ = std.c.write(std.posix.STDERR_FILENO, ("\r" ++ clear_eol).ptr, ("\r" ++ clear_eol).len);
+    writeErr("\r" ++ clear_eol);
     self.last_render_len = 0;
     self.cv.signal(lp.io);
 }
@@ -234,10 +239,10 @@ pub fn emitAbove(self: *Spinner, text: []const u8) bool {
     self.mu.lockUncancelable(lp.io);
     defer self.mu.unlock(lp.io);
     if (self.state == .idle) return false;
-    _ = std.c.write(std.posix.STDERR_FILENO, ("\r" ++ clear_eol).ptr, ("\r" ++ clear_eol).len);
-    _ = std.c.write(std.posix.STDERR_FILENO, (text).ptr, (text).len);
+    writeErr("\r" ++ clear_eol);
+    writeErr(text);
     if (text.len == 0 or text[text.len - 1] != '\n') {
-        _ = std.c.write(std.posix.STDERR_FILENO, ("\n").ptr, ("\n").len);
+        writeErr("\n");
     }
     self.last_render_len = 0;
     self.renderLocked();
@@ -310,7 +315,7 @@ fn renderLocked(self: *Spinner) void {
     if (written.len == self.last_render_len and std.mem.eql(u8, written, self.last_render_buf[0..self.last_render_len])) return;
     @memcpy(self.last_render_buf[0..written.len], written);
     self.last_render_len = written.len;
-    _ = std.c.write(std.posix.STDERR_FILENO, (written).ptr, (written).len);
+    writeErr(written);
 }
 
 /// Current terminal width in columns, queried via TIOCGWINSZ on stderr.
@@ -318,14 +323,18 @@ fn renderLocked(self: *Spinner) void {
 /// (some pseudo-ttys leave the field unset). Cheap enough to call per render
 /// frame; picks up resizes without SIGWINCH plumbing.
 fn columns() ?u16 {
-    var ws: std.posix.winsize = undefined;
-    // bitcast via c_uint: on archs where `_IOR` sets the direction bit
-    // (MIPS/PPC/SPARC), `IOCGWINSZ` exceeds i32 range, so a plain @intCast
-    // panics; the bitcast preserves the bit pattern.
-    const req: c_int = @bitCast(@as(c_uint, std.posix.T.IOCGWINSZ));
-    const rc = std.c.ioctl(std.posix.STDERR_FILENO, req, &ws);
-    if (rc != 0 or ws.col == 0) return null;
-    return ws.col;
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        return null;
+    } else {
+        var ws: std.posix.winsize = undefined;
+        // bitcast via c_uint: on archs where `_IOR` sets the direction bit
+        // (MIPS/PPC/SPARC), `IOCGWINSZ` exceeds i32 range, so a plain @intCast
+        // panics; the bitcast preserves the bit pattern.
+        const req: c_int = @bitCast(@as(c_uint, std.posix.T.IOCGWINSZ));
+        const rc = std.c.ioctl(std.posix.STDERR_FILENO, req, &ws);
+        if (rc != 0 or ws.col == 0) return null;
+        return ws.col;
+    }
 }
 
 /// Returns the byte length of `bytes` that fits in `max_cells` cells, rounded

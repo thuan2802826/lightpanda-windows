@@ -74,7 +74,7 @@ pub fn init(
     // The Link owns the socket from here on
     errdefer sys_net.close(socket);
 
-    if (lp.IS_TEST == false) {
+    if (lp.IS_TEST == false and comptime @import("builtin").target.os.tag != .windows) {
         const socket_flags = try sys_net.fcntl(socket, posix.F.GETFL, 0);
         const nonblocking = @as(u32, @bitCast(posix.O{ .NONBLOCK = true }));
         lp.assert(socket_flags & nonblocking == nonblocking, "Link.init blocking", .{});
@@ -244,7 +244,7 @@ pub fn readAvailable(self: *Link, budget: usize) !Read {
             return error.TooLarge;
         }
         const want = dst[0..@min(dst.len, remaining)];
-        const n = posix.read(self.socket, want) catch |err| switch (err) {
+        const n = sys_net.read(self.socket, want) catch |err| switch (err) {
             error.WouldBlock => break,
             else => return err,
         };

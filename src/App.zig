@@ -184,6 +184,22 @@ fn getAndMakeAppDir(allocator: Allocator) ?[]const u8 {
 
 pub fn getAppDataDir(allocator: Allocator, appname: []const u8) ![]const u8 {
     switch (@import("builtin").os.tag) {
+        .windows => {
+            if (std.c.getenv("LOCALAPPDATA")) |local_app_data| {
+                const p = std.mem.span(local_app_data);
+                if (p.len > 0) {
+                    return std.fs.path.join(allocator, &.{ p, appname });
+                }
+            }
+            if (std.c.getenv("APPDATA")) |app_data| {
+                const p = std.mem.span(app_data);
+                if (p.len > 0) {
+                    return std.fs.path.join(allocator, &.{ p, appname });
+                }
+            }
+            const profile = std.c.getenv("USERPROFILE") orelse return error.AppDataDirUnavailable;
+            return std.fs.path.join(allocator, &.{ std.mem.span(profile), "AppData", "Local", appname });
+        },
         .macos, .ios => {
             const home = std.c.getenv("HOME") orelse return error.AppDataDirUnavailable;
             return std.fs.path.join(allocator, &.{ std.mem.span(home), "Library", "Application Support", appname });

@@ -162,9 +162,9 @@ pub const SessionInfo = struct {
 allocator: std.mem.Allocator,
 app: *App,
 
-// Blocking listener owned by run(); -1 until bound. stop() unblocks the
+// Blocking listener owned by run(); INVALID_SOCKET until bound. stop() unblocks the
 // accept from another thread.
-listener: std.atomic.Value(posix.socket_t) = .init(-1),
+listener: std.atomic.Value(posix.socket_t) = .init(sys_net.INVALID_SOCKET),
 shutting_down: std.atomic.Value(bool) = .init(false),
 
 // Registration happens in onAccept — the same (accept) thread deinit runs
@@ -418,12 +418,12 @@ fn cancel(self: *HttpServer, id: []const u8, request_id: std.json.Value) void {
 /// handler). Blocks the calling thread; each accepted connection is served
 /// by its own thread doing blocking IO.
 pub fn run(self: *HttpServer, address: sys_net.IpAddress) !void {
-    const listener = try sys_net.socket(sys_net.family(&address), posix.SOCK.STREAM | posix.SOCK.CLOEXEC, posix.IPPROTO.TCP);
-    errdefer _ = std.c.close(listener);
+    const listener = try sys_net.socket(sys_net.family(&address), sys_net.SOCK.STREAM | sys_net.SOCK.CLOEXEC, posix.IPPROTO.TCP);
+    errdefer sys_net.close(listener);
 
-    try posix.setsockopt(listener, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1)));
+    try sys_net.setsockopt(listener, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1)));
     if (@hasDecl(posix.TCP, "NODELAY")) {
-        try posix.setsockopt(listener, posix.IPPROTO.TCP, posix.TCP.NODELAY, &std.mem.toBytes(@as(c_int, 1)));
+        try sys_net.setsockopt(listener, posix.IPPROTO.TCP, posix.TCP.NODELAY, &std.mem.toBytes(@as(c_int, 1)));
     }
 
     const sa = sys_net.sockaddrFromAddress(&address);
@@ -436,7 +436,7 @@ pub fn run(self: *HttpServer, address: sys_net.IpAddress) !void {
     self.listener.store(listener, .release);
     // On non-Linux stop() closes the listener itself to unblock accept.
     defer if (builtin.target.os.tag == .linux) {
-        _ = std.c.close(listener);
+        sys_net.close(listener);
     };
 
     while (!self.shutting_down.load(.acquire)) {
@@ -454,13 +454,13 @@ pub fn run(self: *HttpServer, address: sys_net.IpAddress) !void {
     }
 }
 
-/// Make run() return. Linux wakes a blocked accept() on shutdown(); BSD/macOS
+/// Make run() return. Linux wakes a blocked accept() on shutdown(); BSD/macOS/Windows
 /// only on close(), in which case run() must not close it again.
 pub fn stop(self: *HttpServer) void {
     self.shutting_down.store(true, .release);
     switch (builtin.target.os.tag) {
         .linux => sys_net.shutdown(self.listener.load(.acquire), .recv) catch {},
-        else => _ = std.c.close(self.listener.load(.acquire)),
+        else => sys_net.close(self.listener.load(.acquire)),
     }
 }
 
@@ -469,7 +469,7 @@ fn onAccept(self: *HttpServer, socket: posix.socket_t) void {
         self.conn_mutex.lockUncancelable(lp.io);
         defer self.conn_mutex.unlock(lp.io);
         self.conns.append(self.allocator, socket) catch {
-            _ = std.c.close(socket);
+            sys_net.close(socket);
             return;
         };
     }
@@ -479,7 +479,7 @@ fn onAccept(self: *HttpServer, socket: posix.socket_t) void {
         log.warn(.mcp, "mcp spawn", .{ .err = err });
         _ = self.active_conns.fetchSub(1, .monotonic);
         self.unregister(socket);
-        _ = std.c.close(socket);
+        sys_net.close(socket);
         return;
     };
     thread.detach();
@@ -909,7 +909,7 @@ const TestServer = struct {
         while (port == 0) {
             lp.io.sleep(.fromMilliseconds(5), .awake) catch {};
             const listener = http.listener.load(.acquire);
-            if (listener != -1) port = (sys_net.boundAddress(listener) catch continue).getPort();
+            if (listener != sys_net.INVALID_SOCKET) port = (sys_net.boundAddress(listener) catch continue).getPort();
         }
         return .{ .http = http, .accept_thread = accept_thread, .port = port };
     }

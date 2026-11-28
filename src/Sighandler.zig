@@ -22,17 +22,20 @@
 //! The structure does not clear the memory allocated in the arena,
 //! clear the entire arena when exiting the program.
 const std = @import("std");
+const builtin = @import("builtin");
 const lp = @import("lightpanda");
 
 const log = lp.log;
 const assert = std.debug.assert;
 const Allocator = std.mem.Allocator;
 
+const is_windows = builtin.target.os.tag == .windows;
+
 const SigHandler = @This();
 
 arena: Allocator,
 
-sigset: std.posix.sigset_t = undefined,
+sigset: if (is_windows) void else std.posix.sigset_t = if (is_windows) {} else undefined,
 handle_thread: ?std.Thread = null,
 
 attempt: u32 = 0,
@@ -48,7 +51,59 @@ const Listener = struct {
     start: *const fn (context: *const anyopaque) void,
 };
 
+var win_instance: ?*SigHandler = null;
+
+extern "kernel32" fn SetConsoleCtrlHandler(
+    HandlerRoutine: ?*const fn (dwCtrlType: u32) callconv(.winapi) i32,
+    Add: i32,
+) callconv(.winapi) i32;
+
+fn winCtrlHandler(ctrl_type: u32) callconv(.winapi) i32 {
+    switch (ctrl_type) {
+        0, 1, 2 => { // CTRL_C_EVENT, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT
+            if (win_instance) |self| {
+                self.fireTermination();
+                return 1;
+            }
+            return 0;
+        },
+        else => return 0,
+    }
+}
+
+fn fireTermination(self: *SigHandler) void {
+    self.mutex.lockUncancelable(lp.io);
+    if (self.attempt > 1 and !self.no_hard_exit) {
+        self.mutex.unlock(lp.io);
+        std.process.exit(1);
+    }
+    if (self.no_hard_exit) self.attempt = 1 else self.attempt += 1;
+
+    log.info(.app, "Received termination signal...", .{});
+    for (self.listeners.items) |*item| {
+        item.start(item.args.ptr);
+    }
+    self.mutex.unlock(lp.io);
+}
+
+fn fireDeadline(self: *SigHandler) void {
+    self.mutex.lockUncancelable(lp.io);
+    defer self.mutex.unlock(lp.io);
+    log.info(.app, "Deadline reached ", .{});
+    for (self.listeners.items) |*item| {
+        item.start(item.args.ptr);
+    }
+}
+
 pub fn install(self: *SigHandler) !void {
+    if (comptime is_windows) {
+        win_instance = self;
+        if (SetConsoleCtrlHandler(&winCtrlHandler, 1) == 0) {
+            return error.SetConsoleCtrlHandlerFailed;
+        }
+        return;
+    }
+
     // Block these signals for the current thread and all created from it.
     // SIGALRM is included so arm() can wake the sighandler thread on a deadline.
     self.sigset = std.posix.sigemptyset();
@@ -71,7 +126,21 @@ extern "c" fn setitimer(which: c_int, new_value: *const itimerval, old_value: ?*
 
 /// Schedule a SIGALRM after `ms` milliseconds, which wakes the sighandler
 /// thread and runs the registered listeners. Used to enforce --terminate-ms.
-pub fn deadline(_: *SigHandler, ms: u32) !void {
+pub fn deadline(self: *SigHandler, ms: u32) !void {
+    if (comptime is_windows) {
+        const ThreadCtx = struct {
+            handler: *SigHandler,
+            delay_ms: u32,
+            fn run(ctx: @This()) void {
+                lp.io.sleep(.fromMilliseconds(ctx.delay_ms), .awake) catch {};
+                ctx.handler.fireDeadline();
+            }
+        };
+        const t = try std.Thread.spawn(.{ .allocator = self.arena }, ThreadCtx.run, .{ThreadCtx{ .handler = self, .delay_ms = ms }});
+        t.detach();
+        return;
+    }
+
     const it = itimerval{
         .interval = .{ .sec = 0, .usec = 0 },
         .value = .{
