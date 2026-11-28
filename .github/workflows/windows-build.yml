@@ -12,6 +12,10 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Disable Git autocrlf
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - uses: mlugg/setup-zig@v2

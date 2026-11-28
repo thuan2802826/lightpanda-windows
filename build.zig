@@ -464,7 +464,8 @@ fn linkRust(b: *Build, mod: *Build.Module, deps: Deps, prebuilt_rust_path: ?[]co
     const rust_step = b.step("rust", "Build the Rust staticlib (requires cargo)");
     rust_step.dependOn(&exec_cargo.step);
 
-    const obj = out_dir.path(b, out_subdir).path(b, "liblightpanda_ffi.a");
+    const lib_name = if (deps.target.result.os.tag == .windows and deps.target.result.abi == .msvc) "lightpanda_ffi.lib" else "liblightpanda_ffi.a";
+    const obj = out_dir.path(b, out_subdir).path(b, lib_name);
     mod.addObjectFile(obj);
 }
 
@@ -716,6 +717,11 @@ fn buildBoringSsl(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Op
     const crypto = sectionize(dep.artifact("crypto"), section);
     crypto.bundle_ubsan_rt = false;
 
+    if (target.result.os.tag == .windows) {
+        ssl.root_module.addCMacro("NOCRYPT", "1");
+        crypto.root_module.addCMacro("NOCRYPT", "1");
+    }
+
     return .{ ssl, crypto };
 }
 
@@ -738,14 +744,21 @@ fn buildNghttp2(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Opti
 
     lib.installConfigHeader(config);
     lib.installHeadersDirectory(dep.path("lib/includes/nghttp2"), "nghttp2", .{});
-    mod.addCSourceFiles(.{
-        .root = dep.path("lib"),
-        .flags = &.{
+    const nghttp2_flags: []const []const u8 = if (target.result.os.tag == .windows)
+        &.{
+            "-DNGHTTP2_STATICLIB",
+            "-DHAVE_TIME_H",
+        }
+    else
+        &.{
             "-DNGHTTP2_STATICLIB",
             "-DHAVE_TIME_H",
             "-DHAVE_ARPA_INET_H",
             "-DHAVE_NETINET_IN_H",
-        },
+        };
+    mod.addCSourceFiles(.{
+        .root = dep.path("lib"),
+        .flags = nghttp2_flags,
         .files = &.{
             "sfparse.c",                 "nghttp2_alpn.c",   "nghttp2_buf.c",
             "nghttp2_callbacks.c",       "nghttp2_debug.c",  "nghttp2_extpri.c",
