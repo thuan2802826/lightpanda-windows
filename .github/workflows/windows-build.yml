@@ -23,6 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          targets: x86_64-pc-windows-gnu
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -49,7 +50,7 @@ jobs:
       - name: Build Lightpanda for Windows
         shell: pwsh
         run: |
-          zig build "-Dtarget=x86_64-windows-msvc" "-Dprebuilt_v8_path=v8/c_v8.lib" "-Doptimize=ReleaseSafe" --summary all
+          zig build "-Dprebuilt_v8_path=v8/c_v8.lib" "-Doptimize=ReleaseSafe" --summary all
 
       - name: Smoke test lightpanda.exe
         shell: pwsh

@@ -443,11 +443,19 @@ fn linkRust(b: *Build, mod: *Build.Module, deps: Deps, prebuilt_rust_path: ?[]co
     const profile, const out_subdir = if (deps.optimize == .debug) .{ "dev", "debug" } else .{ "release", "release" };
 
     // One cargo workspace, one staticlib (src/rust/Cargo.toml explains why).
-    const exec_cargo = b.addSystemCommand(&.{
-        "cargo",           "build",
-        "--profile",       profile,
-        "--manifest-path", "src/rust/ffi/Cargo.toml",
-    });
+    const exec_cargo = if (deps.target.result.os.tag == .windows and deps.target.result.abi == .gnu)
+        b.addSystemCommand(&.{
+            "cargo",           "build",
+            "--profile",       profile,
+            "--target",        "x86_64-pc-windows-gnu",
+            "--manifest-path", "src/rust/ffi/Cargo.toml",
+        })
+    else
+        b.addSystemCommand(&.{
+            "cargo",           "build",
+            "--profile",       profile,
+            "--manifest-path", "src/rust/ffi/Cargo.toml",
+        });
 
     addDirInputs(b, exec_cargo, "src/rust", "target") catch |err| {
         std.debug.panic("walk src/rust: {t}", .{err});
@@ -465,7 +473,10 @@ fn linkRust(b: *Build, mod: *Build.Module, deps: Deps, prebuilt_rust_path: ?[]co
     rust_step.dependOn(&exec_cargo.step);
 
     const lib_name = if (deps.target.result.os.tag == .windows and deps.target.result.abi == .msvc) "lightpanda_ffi.lib" else "liblightpanda_ffi.a";
-    const obj = out_dir.path(b, out_subdir).path(b, lib_name);
+    const obj = if (deps.target.result.os.tag == .windows and deps.target.result.abi == .gnu)
+        out_dir.path(b, "x86_64-pc-windows-gnu").path(b, out_subdir).path(b, lib_name)
+    else
+        out_dir.path(b, out_subdir).path(b, lib_name);
     mod.addObjectFile(obj);
 }
 
@@ -587,6 +598,18 @@ fn linkCurl(b: *Build, mod: *Build.Module, deps: Deps, is_tsan: bool, section: b
     const boringssl = buildBoringSsl(b, deps.target, deps.optimize, section);
     for (boringssl) |lib| curl.root_module.linkLibrary(lib);
 
+    if (deps.target.result.os.tag == .windows) {
+        mod.linkSystemLibrary("ws2_32", .{});
+        mod.linkSystemLibrary("crypt32", .{});
+        mod.linkSystemLibrary("bcrypt", .{});
+        mod.linkSystemLibrary("iphlpapi", .{});
+        mod.linkSystemLibrary("winmm", .{});
+        mod.linkSystemLibrary("dbghelp", .{});
+        mod.linkSystemLibrary("shlwapi", .{});
+        mod.linkSystemLibrary("advapi32", .{});
+        mod.linkSystemLibrary("user32", .{});
+        mod.linkSystemLibrary("secur32", .{});
+    }
     if (deps.target.result.os.tag == .macos) {
         // needed for proxying on mac
         const framework_path = if (b.graph.environ_map.get("SDKROOT")) |sdk_root|
