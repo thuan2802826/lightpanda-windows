@@ -1,0 +1,44 @@
+name: windows-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows x86_64
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/rust
+
+      - name: Check Zig & Rust versions
+        shell: pwsh
+        run: |
+          zig version
+          rustc --version
+          cargo --version
+
+      - name: Build Lightpanda for Windows
+        shell: pwsh
+        run: |
+          zig build -Doptimize=ReleaseSafe --summary all
+
+      - name: Upload Windows binary
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lightpanda-windows-x86_64
+          path: zig-out/bin/lightpanda.exe
