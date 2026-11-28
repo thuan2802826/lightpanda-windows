@@ -611,7 +611,7 @@ pub const Connection = struct {
 
     // -1 when the transfer used no connection.
     pub fn getConnId(self: *const Connection) !i64 {
-        var conn_id: libcurl.c.curl_off_t = undefined;
+        var conn_id: libcurl.CurlOffT = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .conn_id, &conn_id);
         return @intCast(conn_id);
     }
@@ -624,7 +624,7 @@ pub const Connection = struct {
 
     // Total transfer time (name lookup to completion) in microseconds.
     pub fn getTotalTimeMicros(self: *const Connection) !i64 {
-        var micros: libcurl.c.curl_off_t = undefined;
+        var micros: libcurl.CurlOffT = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .total_time_t, &micros);
         return @intCast(micros);
     }
@@ -654,13 +654,13 @@ pub const Connection = struct {
     }
 
     fn getInfoMicros(self: *const Connection, comptime info: libcurl.CurlInfo) !u64 {
-        var micros: libcurl.c.curl_off_t = undefined;
+        var micros: libcurl.CurlOffT = undefined;
         try libcurl.curl_easy_getinfo(self._easy, info, &micros);
         return @intCast(@max(0, micros));
     }
 
     pub fn getDownloadSize(self: *const Connection) !u64 {
-        var size: libcurl.c.curl_off_t = undefined;
+        var size: libcurl.CurlOffT = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .size_download_t, &size);
         return @intCast(@max(0, size));
     }

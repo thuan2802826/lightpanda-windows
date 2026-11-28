@@ -362,7 +362,7 @@ pub const Connection = struct {
             }
 
             conn.node = .{};
-            conn.socket = -1;
+            conn.socket = sys_net.INVALID_SOCKET;
             conn.address = .{ .ip4 = .unspecified(0) };
             conn.deadline = 0;
             conn.pending = null;

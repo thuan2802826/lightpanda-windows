@@ -139,15 +139,17 @@ fn storeSaveAt(arena: std.mem.Allocator, dir: []const u8, id: []const u8, tokens
         .expires_at_ms = tokens.expires_at_ms,
         .account_id = tokens.account_id,
     });
+    const perms: std.Io.File.Permissions = if (comptime @import("builtin").target.os.tag == .windows) .default_file else .fromMode(0o600);
     // Secrets file: owner-only perms.
-    try writeJsonAtomic(path, map, .fromMode(0o600));
+    try writeJsonAtomic(path, map, perms);
 }
 
 fn storeDeleteAt(arena: std.mem.Allocator, dir: []const u8, id: []const u8) !void {
     const path = try storePath(arena, dir);
     var map = readStoreFile(arena, path);
     if (!map.map.swapRemove(id)) return;
-    try writeJsonAtomic(path, map, .fromMode(0o600));
+    const perms: std.Io.File.Permissions = if (comptime @import("builtin").target.os.tag == .windows) .default_file else .fromMode(0o600);
+    try writeJsonAtomic(path, map, perms);
 }
 
 /// Remove the stored token for `id`. No-op when absent.

@@ -1418,7 +1418,7 @@ const WSAPollEngine = struct {
 
     fn wait(self: *WSAPollEngine, timeout_ms: ?u64) Iterator {
         const timeout: i32 = if (timeout_ms) |ms| @intCast(@min(ms, std.math.maxInt(i32))) else -1;
-        const rc = sys_net.wsaPoll(&self.fds[0], @intCast(self.len), timeout);
+        const rc = sys_net.wsaPoll(&self.fds, @intCast(self.len), timeout);
         if (rc < 0) {
             return .{ .engine = self, .index = self.len };
         }

@@ -83,7 +83,7 @@ pub const POLL = if (is_windows) struct {
 pub fn pollSingle(sock: socket_t, events: i16, timeout_ms: i32) !usize {
     if (comptime is_windows) {
         var fds = [_]pollfd{.{ .fd = sock, .events = events, .revents = 0 }};
-        const rc = win_ws2.WSAPoll(&fds[0], 1, timeout_ms);
+        const rc = win_ws2.WSAPoll(&fds, 1, timeout_ms);
         if (rc < 0) return wsaError(win_ws2.WSAGetLastError());
         return @intCast(rc);
     }
