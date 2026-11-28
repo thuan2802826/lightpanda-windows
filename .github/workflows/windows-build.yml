@@ -28,6 +28,17 @@ jobs:
         with:
           workspaces: src/rust
 
+      - name: Setup MSVC / Windows SDK env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          sdk: '10.0.26100.0'
+
+      - name: Download prebuilt Windows V8
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "v8" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/thuan2802826/zig-v8-fork/releases/download/win-v0.6.4/libc_v8_15.5.35.13_windows_x86_64.lib" -OutFile "v8/c_v8.lib"
+
       - name: Check Zig & Rust versions
         shell: pwsh
         run: |
@@ -38,7 +49,12 @@ jobs:
       - name: Build Lightpanda for Windows
         shell: pwsh
         run: |
-          zig build -Doptimize=ReleaseSafe --summary all
+          zig build -Dtarget=x86_64-windows-msvc -Dprebuilt_v8_path=v8/c_v8.lib -Doptimize=ReleaseSafe --summary all
+
+      - name: Smoke test lightpanda.exe
+        shell: pwsh
+        run: |
+          ./zig-out/bin/lightpanda.exe --help
 
       - name: Upload Windows binary
         if: success()
