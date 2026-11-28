@@ -516,8 +516,11 @@ pub fn Builder(comptime commands: anytype) type {
             // "cmd_str" wasn't a command but an option. We can't reset args, but
             // we can create a new one. Not great, but this fallback is temporary
             // as we transition to this command mode approach.
-            args.deinit();
-            args = std.process.Args.Iterator.init(proc_args);
+            if (comptime !is_windows) args.deinit();
+            args = if (comptime is_windows)
+                try std.process.Args.Iterator.initAllocator(proc_args, allocator)
+            else
+                std.process.Args.Iterator.init(proc_args);
             // Skip the `exec_name`.
             _ = args.skip();
 

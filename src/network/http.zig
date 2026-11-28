@@ -261,7 +261,7 @@ fn opensocketCallback(
         @intCast(address.socktype),
         @intCast(address.protocol),
     ) catch return libcurl.CURL_SOCKET_BAD;
-    return fd;
+    return if (comptime @import("builtin").target.os.tag == .windows) @intFromPtr(fd) else fd;
 }
 
 pub const Connection = struct {
@@ -610,10 +610,10 @@ pub const Connection = struct {
     }
 
     // -1 when the transfer used no connection.
-    pub fn getConnId(self: *const Connection) !c_long {
-        var conn_id: c_long = undefined;
+    pub fn getConnId(self: *const Connection) !i64 {
+        var conn_id: libcurl.c.curl_off_t = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .conn_id, &conn_id);
-        return conn_id;
+        return @intCast(conn_id);
     }
 
     pub fn isConnReused(self: *const Connection) !bool {
@@ -623,10 +623,10 @@ pub const Connection = struct {
     }
 
     // Total transfer time (name lookup to completion) in microseconds.
-    pub fn getTotalTimeMicros(self: *const Connection) !c_long {
-        var micros: c_long = undefined;
+    pub fn getTotalTimeMicros(self: *const Connection) !i64 {
+        var micros: libcurl.c.curl_off_t = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .total_time_t, &micros);
-        return micros;
+        return @intCast(micros);
     }
 
     // microseconds from the moment the transfer started. Reused connections
@@ -654,13 +654,13 @@ pub const Connection = struct {
     }
 
     fn getInfoMicros(self: *const Connection, comptime info: libcurl.CurlInfo) !u64 {
-        var micros: c_long = undefined;
+        var micros: libcurl.c.curl_off_t = undefined;
         try libcurl.curl_easy_getinfo(self._easy, info, &micros);
         return @intCast(@max(0, micros));
     }
 
     pub fn getDownloadSize(self: *const Connection) !u64 {
-        var size: c_long = undefined;
+        var size: libcurl.c.curl_off_t = undefined;
         try libcurl.curl_easy_getinfo(self._easy, .size_download_t, &size);
         return @intCast(@max(0, size));
     }

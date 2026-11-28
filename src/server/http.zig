@@ -379,7 +379,7 @@ pub const Connection = struct {
             errdefer allocator.destroy(conn);
             conn.* = .{
                 .node = .{},
-                .socket = -1,
+                .socket = sys_net.INVALID_SOCKET,
                 .address = .{ .ip4 = .unspecified(0) },
                 .deadline = 0,
                 .pending = null,

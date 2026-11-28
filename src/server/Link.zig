@@ -157,8 +157,7 @@ pub fn send(self: *Link, data: []const u8) !void {
                 // then we'd need to allocate the message and hook that back into
                 // the main thread, so...we'll just pull until the we can write
                 // or we hit our send timeout
-                var fds = [_]posix.pollfd{.{ .fd = socket, .events = posix.POLL.OUT, .revents = 0 }};
-                if ((try posix.poll(&fds, self.send_timeout_ms)) == 0) {
+                if ((try sys_net.pollSingle(socket, sys_net.POLL.OUT, self.send_timeout_ms)) == 0) {
                     return error.Timeout;
                 }
                 continue;

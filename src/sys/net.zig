@@ -75,6 +75,22 @@ pub fn wsaPoll(fds: [*]pollfd, nfds: u32, timeout_ms: i32) i32 {
     return win_ws2.WSAPoll(fds, nfds, timeout_ms);
 }
 
+pub const POLL = if (is_windows) struct {
+    pub const IN: i16 = 0x0100;
+    pub const OUT: i16 = 0x0010;
+} else posix.POLL;
+
+pub fn pollSingle(sock: socket_t, events: i16, timeout_ms: i32) !usize {
+    if (comptime is_windows) {
+        var fds = [_]pollfd{.{ .fd = sock, .events = events, .revents = 0 }};
+        const rc = win_ws2.WSAPoll(&fds[0], 1, timeout_ms);
+        if (rc < 0) return wsaError(win_ws2.WSAGetLastError());
+        return @intCast(rc);
+    }
+    var fds = [_]posix.pollfd{.{ .fd = sock, .events = events, .revents = 0 }};
+    return posix.poll(&fds, timeout_ms);
+}
+
 pub const SOCK = if (is_windows) struct {
     pub const STREAM: u32 = 1;
     pub const DGRAM: u32 = 2;

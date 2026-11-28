@@ -101,7 +101,7 @@ pub const io: std.Io = io_threaded.io();
 /// this instead.
 pub fn environ() std.process.Environ {
     if (comptime @import("builtin").target.os.tag == .windows) {
-        return .{ .block = .{} };
+        return .{ .block = .{ .use_global = true } };
     }
     return .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
 }
