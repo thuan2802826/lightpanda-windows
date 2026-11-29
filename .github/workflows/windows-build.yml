@@ -48,7 +48,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "v8/lib-stubs" | Out-Null
           Invoke-WebRequest -Uri "https://github.com/thuan2802826/zig-v8-fork/releases/download/win-v0.6.4/libc_v8_15.5.35.13_windows_x86_64.lib" -OutFile "v8/c_v8.lib"
-          python -c "import mmap, re; f=open('v8/c_v8.lib','rb'); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); print('c_v8 DEFAULTLIB:', sorted(set(x.decode('ascii','ignore') for x in re.findall(rb'(?i)/DEFAULTLIB:\"?([^\"\s\x00]+)\"?', m))))"
+          python -c 'import mmap, re; f=open("v8/c_v8.lib","rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); print("c_v8 DEFAULTLIB:", sorted(set(x.decode("ascii","ignore") for x in re.findall(rb"(?i)/DEFAULTLIB:\x22?([^\x22\s\x00]+)\x22?", m))))'
           $magic = [System.Text.Encoding]::ASCII.GetBytes("!<arch>`n")
           foreach ($lib in @("libcmtd", "libcmt", "libcpmtd", "libcpmt", "msvcrt", "msvcrtd", "msvcprt", "msvcprtd", "oldnames", "uuid")) {
             [System.IO.File]::WriteAllBytes("v8/lib-stubs/lib$lib.a", $magic)
