@@ -1,8 +1,6 @@
 name: windows-build
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -73,6 +71,7 @@ jobs:
         shell: pwsh
         run: |
           ./zig-out/bin/lightpanda.exe --help
+          ./zig-out/bin/lightpanda.exe version
 
       - name: Upload Windows binary
         if: success()

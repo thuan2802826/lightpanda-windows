@@ -610,7 +610,7 @@ fn linkCurl(b: *Build, mod: *Build.Module, deps: Deps, is_tsan: bool, section: b
         mod.linkSystemLibrary("user32", .{});
         mod.linkSystemLibrary("secur32", .{});
         mod.linkSystemLibrary("uuid", .{});
-        mod.linkSystemLibrary("synchronization", .{});
+        mod.linkSystemLibrary("api-ms-win-core-synch-l1-2-0", .{});
         const has_stubs = blk: {
             std.Io.Dir.cwd().access(b.graph.io, rootPath(b, "v8/lib-stubs"), .{}) catch break :blk false;
             break :blk true;
