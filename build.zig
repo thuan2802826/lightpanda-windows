@@ -905,7 +905,10 @@ fn buildCurl(
 
         .SIZEOF_OFF_T_CODE = byte_size(b, target, "OFF_T", .longlong),
         .SIZEOF_CURL_OFF_T_CODE = byte_size(b, target, "CURL_OFF_T", .longlong),
-        .SIZEOF_CURL_SOCKET_T_CODE = byte_size(b, target, "CURL_SOCKET_T", .int),
+        .SIZEOF_CURL_SOCKET_T_CODE = if (is_windows)
+            byte_size(b, target, "CURL_SOCKET_T", .longlong)
+        else
+            byte_size(b, target, "CURL_SOCKET_T", .int),
 
         .SIZEOF_SIZE_T_CODE = byte_size(b, target, "SIZE_T", .longlong),
         .SIZEOF_TIME_T_CODE = byte_size(b, target, "TIME_T", .longlong),

@@ -84,6 +84,9 @@ const CurlGlobalFlags = packed struct(u8) {
     fn to_c(self: @This()) c_long {
         var flags: c_long = 0;
         if (self.ssl) flags |= c.CURL_GLOBAL_SSL;
+        if (comptime @import("builtin").target.os.tag == .windows) {
+            flags |= c.CURL_GLOBAL_WIN32;
+        }
         return flags;
     }
 };
