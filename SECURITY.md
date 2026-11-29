@@ -1,11 +1,10 @@
-# Reporting security issues
+# Security Policy
 
 ## Supported Versions
 
-Security fixes are applied to the latest `main` branch.
+Security fixes apply to the latest `main` branch and Windows `x86_64` releases of `thuan2802826/lightpanda-windows`.
 
 ## Reporting a Vulnerability
 
-Please **DO NOT** file a public issue, instead send your report privately to security@lightpanda.io.
-
-Security reports are greatly appreciated and we will publicly thank you for it, although we keep your name confidential if you request it.
+- For **Windows-port-specific issues** (Winsock2 networking, Windows V8 shim, build/packaging), please open a private security advisory via GitHub's **Security -> Advisories -> Report a vulnerability** on `thuan2802826/lightpanda-windows`, or open an issue if it is a general non-sensitive bug.
+- For vulnerabilities in the **upstream Lightpanda browser engine**, see upstream policy at https://github.com/lightpanda-io/browser/blob/main/SECURITY.md.
