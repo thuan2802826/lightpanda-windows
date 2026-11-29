@@ -1,14 +1,9 @@
+#include <malloc.h>
 #include <new>
 #include <stddef.h>
+#include <stdlib.h>
 
 extern "C" {
-void* __cdecl malloc(size_t size);
-void __cdecl free(void* ptr);
-void* __cdecl _aligned_malloc(size_t size, size_t alignment);
-void __cdecl _aligned_free(void* ptr);
-double __cdecl strtod(const char* nptr, char** endptr);
-[[noreturn]] void __cdecl abort(void);
-
 typedef struct { void* Ptr; } SHIM_SRWLOCK;
 typedef struct { void* Ptr; } SHIM_CONDITION_VARIABLE;
 
@@ -35,40 +30,43 @@ extern "C" void __cdecl __security_check_cookie(unsigned __int64 cookie) {
 static SHIM_SRWLOCK g_init_lock = { nullptr };
 static SHIM_CONDITION_VARIABLE g_init_cv = { nullptr };
 
-extern "C" __int32 _Init_thread_epoch = -2147483647 - 1;
+extern "C" int _Init_thread_epoch = -2147483647 - 1;
 
-extern "C" void __cdecl _Init_thread_header(volatile __int32* pOnce) {
+extern "C" void __cdecl _Init_thread_header(int* pOnce) {
+    volatile int* vp = pOnce;
     AcquireSRWLockExclusive(&g_init_lock);
     while (true) {
-        __int32 val = *pOnce;
+        int val = *vp;
         if (val == -1) {
             SleepConditionVariableSRW(&g_init_cv, &g_init_lock, 0xFFFFFFFFu, 0);
             continue;
         }
         if (val == 0) {
-            *pOnce = -1;
+            *vp = -1;
         }
         break;
     }
     ReleaseSRWLockExclusive(&g_init_lock);
 }
 
-extern "C" void __cdecl _Init_thread_footer(volatile __int32* pOnce) {
+extern "C" void __cdecl _Init_thread_footer(int* pOnce) {
+    volatile int* vp = pOnce;
     AcquireSRWLockExclusive(&g_init_lock);
-    *pOnce = _Init_thread_epoch;
+    *vp = _Init_thread_epoch;
     ReleaseSRWLockExclusive(&g_init_lock);
     WakeAllConditionVariable(&g_init_cv);
 }
 
-extern "C" void __cdecl _Init_thread_abort(volatile __int32* pOnce) {
+extern "C" void __cdecl _Init_thread_abort(int* pOnce) {
+    volatile int* vp = pOnce;
     AcquireSRWLockExclusive(&g_init_lock);
-    *pOnce = 0;
+    *vp = 0;
     ReleaseSRWLockExclusive(&g_init_lock);
     WakeAllConditionVariable(&g_init_cv);
 }
 
 extern "C" bool __tls_guard = false;
-extern "C" void __cdecl __dyn_tls_on_demand_init(void) {}
+extern "C" void __cdecl __dyn_tls_on_demand_init(void) noexcept {}
 
 extern "C" [[noreturn]] void __cdecl __std_terminate(void) {
     abort();
@@ -78,16 +76,22 @@ extern "C" int __cdecl __uncaught_exceptions(void) {
     return 0;
 }
 
+#ifdef _CrtSetReportMode
+#undef _CrtSetReportMode
+#endif
 extern "C" int __cdecl _CrtSetReportMode(int, int) {
     return 0;
 }
 
+#ifdef _CrtSetReportFile
+#undef _CrtSetReportFile
+#endif
 extern "C" void* __cdecl _CrtSetReportFile(int, void*) {
     return nullptr;
 }
 
-extern "C" double __cdecl _strtold_l(const char* nptr, char** endptr, void*) {
-    return strtod(nptr, endptr);
+extern "C" long double __cdecl _strtold_l(const char* nptr, char** endptr, _locale_t) {
+    return static_cast<long double>(strtod(nptr, endptr));
 }
 
 struct __type_info_node {
