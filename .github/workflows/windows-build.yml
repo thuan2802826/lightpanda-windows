@@ -65,7 +65,7 @@ jobs:
       - name: Build Lightpanda for Windows
         shell: pwsh
         run: |
-          zig build "-Dprebuilt_v8_path=v8/c_v8.lib" "-Doptimize=ReleaseSafe" --summary all
+          zig build "-Dprebuilt_v8_path=v8/c_v8.lib" "-Doptimize=ReleaseSafe" "-Dcpu=x86_64" --summary all
 
       - name: Smoke test lightpanda.exe
         shell: pwsh
