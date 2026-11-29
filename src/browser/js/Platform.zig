@@ -60,7 +60,11 @@ pub fn init(opts: Options) !Platform {
     }
 
     if (opts.timezone) |id| {
-        _ = setenv("TZ", id, 1);
+        if (comptime @import("builtin").target.os.tag == .windows) {
+            _ = _putenv_s("TZ", id);
+        } else {
+            _ = setenv("TZ", id, 1);
+        }
     }
 
     if (v8.v8__V8__InitializeICU() == false) {
@@ -90,3 +94,4 @@ pub fn setDefaultTimeZone(id: [:0]const u8) error{UnknownTimeZone}!void {
 }
 
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, override: c_int) c_int;
+extern "c" fn _putenv_s(varname: [*:0]const u8, value_string: [*:0]const u8) c_int;

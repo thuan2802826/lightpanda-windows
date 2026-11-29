@@ -614,6 +614,42 @@ fn paddingTwoDigits(value: usize) [2]u8 {
 }
 
 pub fn localTime(ts: i64) !LibcTm {
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        const WinTm = extern struct {
+            tm_sec: c_int,
+            tm_min: c_int,
+            tm_hour: c_int,
+            tm_mday: c_int,
+            tm_mon: c_int,
+            tm_year: c_int,
+            tm_wday: c_int,
+            tm_yday: c_int,
+            tm_isdst: c_int,
+        };
+        var wtm: WinTm = undefined;
+        if (_localtime64_s(&wtm, &ts) != 0) {
+            return error.InvalidArgument;
+        }
+        var tz_sec: c_long = 0;
+        var dst_sec: c_long = 0;
+        _ = _get_timezone(&tz_sec);
+        if (wtm.tm_isdst > 0) {
+            _ = _get_dstbias(&dst_sec);
+        }
+        return .{
+            .tm_sec = wtm.tm_sec,
+            .tm_min = wtm.tm_min,
+            .tm_hour = wtm.tm_hour,
+            .tm_mday = wtm.tm_mday,
+            .tm_mon = wtm.tm_mon,
+            .tm_year = wtm.tm_year,
+            .tm_wday = wtm.tm_wday,
+            .tm_yday = wtm.tm_yday,
+            .tm_isdst = wtm.tm_isdst,
+            .tm_gmtoff = -(tz_sec + dst_sec),
+            .tm_zone = null,
+        };
+    }
     var tm: LibcTm = undefined;
     if (localtime_r(&ts, &tm) == null) {
         return error.InvalidArgument;
@@ -635,6 +671,9 @@ pub const LibcTm = extern struct {
     tm_zone: ?[*:0]const u8,
 };
 extern "c" fn localtime_r(timep: *const i64, result: *LibcTm) ?*LibcTm;
+extern "c" fn _localtime64_s(tm: *anyopaque, timep: *const i64) c_int;
+extern "c" fn _get_timezone(seconds: *c_long) c_int;
+extern "c" fn _get_dstbias(seconds: *c_long) c_int;
 
 const Parser = struct {
     input: []const u8,

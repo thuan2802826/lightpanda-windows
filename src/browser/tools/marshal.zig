@@ -237,18 +237,36 @@ pub fn normalizeArgs(arena: std.mem.Allocator, tool: Tool, args: ?std.json.Value
     return .{ .object = new_obj };
 }
 
+extern "kernel32" fn GetEnvironmentStringsW() callconv(.winapi) ?[*:0]const u16;
+extern "kernel32" fn FreeEnvironmentStringsW(env: [*:0]const u16) callconv(.winapi) c_int;
+
 /// Walks `std.c.environ` (live) and dupes names into `arena` — `setenv`
 /// can free both the environ array and its entry strings, so a captured
 /// `std.os.environ` slice or name pointers into entries would dangle.
 pub fn lpEnvNames(arena: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
     var env_names: std.ArrayList([]const u8) = .empty;
-    var ptr = std.c.environ;
-    while (ptr[0]) |entry| : (ptr += 1) {
-        const line = std.mem.span(entry);
-        const eq_idx = std.mem.findScalar(u8, line, '=') orelse continue;
-        const name = line[0..eq_idx];
-        if (!std.mem.startsWith(u8, name, "LP_")) continue;
-        try env_names.append(arena, try arena.dupe(u8, name));
+    if (comptime @import("builtin").target.os.tag == .windows) {
+        const env_block = GetEnvironmentStringsW() orelse return &.{};
+        defer _ = FreeEnvironmentStringsW(env_block);
+        var cur: [*]const u16 = env_block;
+        while (cur[0] != 0) {
+            const slice = std.mem.span(@as([*:0]const u16, @ptrCast(cur)));
+            cur += slice.len + 1;
+            const line = std.unicode.wtf16LeToWtf8Alloc(arena, slice) catch return error.OutOfMemory;
+            const eq_idx = std.mem.findScalar(u8, line, '=') orelse continue;
+            const name = line[0..eq_idx];
+            if (!std.mem.startsWith(u8, name, "LP_")) continue;
+            try env_names.append(arena, name);
+        }
+    } else {
+        var ptr = std.c.environ;
+        while (ptr[0]) |entry| : (ptr += 1) {
+            const line = std.mem.span(entry);
+            const eq_idx = std.mem.findScalar(u8, line, '=') orelse continue;
+            const name = line[0..eq_idx];
+            if (!std.mem.startsWith(u8, name, "LP_")) continue;
+            try env_names.append(arena, try arena.dupe(u8, name));
+        }
     }
     std.mem.sort([]const u8, env_names.items, {}, struct {
         fn lt(_: void, a: []const u8, b: []const u8) bool {

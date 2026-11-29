@@ -610,12 +610,20 @@ fn linkCurl(b: *Build, mod: *Build.Module, deps: Deps, is_tsan: bool, section: b
         mod.linkSystemLibrary("user32", .{});
         mod.linkSystemLibrary("secur32", .{});
         mod.linkSystemLibrary("uuid", .{});
+        mod.linkSystemLibrary("synchronization", .{});
         const has_stubs = blk: {
             std.Io.Dir.cwd().access(b.graph.io, rootPath(b, "v8/lib-stubs"), .{}) catch break :blk false;
             break :blk true;
         };
         if (has_stubs) {
             mod.addLibraryPath(b.path("v8/lib-stubs"));
+        }
+        const has_win_v8_shim = blk: {
+            std.Io.Dir.cwd().access(b.graph.io, rootPath(b, "v8/win_v8_shim.obj"), .{}) catch break :blk false;
+            break :blk true;
+        };
+        if (has_win_v8_shim) {
+            mod.addObjectFile(b.path("v8/win_v8_shim.obj"));
         }
     }
     if (deps.target.result.os.tag == .macos) {
@@ -748,9 +756,15 @@ fn buildBoringSsl(b: *Build, target: Build.ResolvedTarget, optimize: std.lang.Op
     const crypto = sectionize(dep.artifact("crypto"), section);
     crypto.bundle_ubsan_rt = false;
 
+    const fipsmodule = dep.artifact("fipsmodule");
+
     if (target.result.os.tag == .windows) {
         ssl.root_module.addCMacro("NOCRYPT", "1");
+        ssl.root_module.addCMacro("OPENSSL_NO_ASM", "1");
         crypto.root_module.addCMacro("NOCRYPT", "1");
+        crypto.root_module.addCMacro("OPENSSL_NO_ASM", "1");
+        fipsmodule.root_module.addCMacro("NOCRYPT", "1");
+        fipsmodule.root_module.addCMacro("OPENSSL_NO_ASM", "1");
     }
 
     return .{ ssl, crypto };
@@ -1043,6 +1057,7 @@ fn buildCurl(
             "-D_GNU_SOURCE",
             "-DHAVE_CONFIG_H",
             "-DCURL_STATICLIB",
+            "-DNGHTTP2_STATICLIB",
             "-DBUILDING_LIBCURL",
         },
         .files = &.{

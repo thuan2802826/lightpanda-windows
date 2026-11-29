@@ -53,6 +53,9 @@ jobs:
           foreach ($lib in @("libcmtd", "libcmt", "libcpmtd", "libcpmt", "msvcrt", "msvcrtd", "msvcprt", "msvcprtd", "oldnames", "uuid")) {
             [System.IO.File]::WriteAllBytes("v8/lib-stubs/lib$lib.a", $magic)
           }
+          cl.exe /c /nologo /O2 /MT /GS- /Zl /EHs-c- /std:c++20 /Fo:v8/win_v8_shim.obj src/win_v8_shim.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dumpbin.exe /symbols v8/win_v8_shim.obj | Select-String "External" | Select-Object -First 40
 
       - name: Check Zig & Rust versions
         shell: pwsh
