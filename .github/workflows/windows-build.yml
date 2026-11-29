@@ -2,6 +2,14 @@ name: windows-build
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub release tag to publish (e.g. v1.1.0-win.2)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -79,3 +87,20 @@ jobs:
         with:
           name: lightpanda-windows-x86_64
           path: zig-out/bin/lightpanda.exe
+
+      - name: Publish GitHub Release
+        if: success() && inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Compress-Archive -Path zig-out/bin/lightpanda.exe -DestinationPath lightpanda-windows-x86_64.zip -Force
+          $hash = (Get-FileHash zig-out/bin/lightpanda.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  lightpanda.exe" | Out-File -Encoding ascii SHA256SUMS.txt
+          $zhash = (Get-FileHash lightpanda-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+          "$zhash  lightpanda-windows-x86_64.zip" | Out-File -Append -Encoding ascii SHA256SUMS.txt
+          gh release view "${{ inputs.release_tag }}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "${{ inputs.release_tag }}" --title "${{ inputs.release_tag }}" --notes "Lightpanda Windows x86_64 build"
+          }
+          gh release upload "${{ inputs.release_tag }}" zig-out/bin/lightpanda.exe lightpanda-windows-x86_64.zip SHA256SUMS.txt --clobber
